@@ -269,7 +269,8 @@ def test_unittest_error(venv):
         ])
     assert ms[2].params["details"].find("raise Exception") > 0
     assert ms[2].params["details"].find("oops") > 0
-    assert ms[8].params["details"].find("unittest_error_test.py:13: AssertionError") > 0
+    assert ms[8].params["details"].find("unittest_error_test.py:13:") > 0
+    assert ms[8].params["details"].find("AssertionError: |'A|' != |'B|'") > 0
 
 
 def test_fixture_error(venv):
