@@ -464,7 +464,7 @@ def test_teardown_error(venv):
             ServiceMessage('testFinished', {'name': 'tests.guinea-pigs.pytest.teardown_error_test.test_error'}),
             ServiceMessage('testStarted', {'name': teardown_test_id, 'flowId': teardown_test_id}),
             ServiceMessage('testFailed', {'flowId': teardown_test_id,
-                                          'message': fix_slashes('tests/guinea-pigs/pytest/teardown_error_test.py') + ':13 (test_error)'}),
+                                          'message': fix_slashes('tests/guinea-pigs/pytest/teardown_error_test.py') + ':14 (test_error)'}),
             ServiceMessage('testFinished', {'name': teardown_test_id, 'flowId': teardown_test_id}),
         ])
     assert ms[4].params["details"].find("raise Exception") > 0
@@ -578,7 +578,7 @@ def test_params(venv):
             ServiceMessage('testStarted', {'name': test3_name}),
             ServiceMessage('testFailed', {'name': test3_name,
                                           'message': fix_slashes(
-                                              'tests/guinea-pigs/pytest/params_test.py') + ':3 (test_eval|[6*9-42|])|n54 != 42|n'}),
+                                              'tests/guinea-pigs/pytest/params_test.py') + ':4 (test_eval|[6*9-42|])|n54 != 42|n'}),
             ServiceMessage('testFinished', {'name': test3_name}),
         ])
 
