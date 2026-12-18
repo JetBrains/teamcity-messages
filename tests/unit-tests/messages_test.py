@@ -472,3 +472,29 @@ def test_custom_output_handler():
     messages = TeamcityServiceMessages(now=lambda: fixed_date, output_handler=output_handler)
     messages.testStarted('only a test')
     assert stream.observed_output.strip() == 'Fake!'.encode('utf-8')
+
+
+@pytest.mark.parametrize(('make_context_manager', 'opening_message', 'closing_message'), [
+    (lambda messages: messages.block('my block'), 'blockOpened', 'blockClosed'),
+    (lambda messages: messages.compilation('gcc'), 'compilationStarted', 'compilationFinished'),
+    (lambda messages: messages.testSuite('my suite'), 'testSuiteStarted', 'testSuiteFinished'),
+    (lambda messages: messages.test('my test'), 'testStarted', 'testFinished'),
+    (lambda messages: messages.progress('doing stuff'), 'progressStart', 'progressFinish'),
+    (lambda messages: messages.serviceMessagesDisabled(), 'disableServiceMessages', 'enableServiceMessages'),
+    (lambda messages: messages.serviceMessagesEnabled(), 'enableServiceMessages', 'disableServiceMessages'),
+], ids=['block', 'compilation', 'testSuite', 'test', 'progress',
+        'serviceMessagesDisabled', 'serviceMessagesEnabled'])
+def test_context_manager_sends_closing_message_on_exception(make_context_manager,
+                                                             opening_message,
+                                                             closing_message):
+    stream = StreamStub()
+    messages = TeamcityServiceMessages(output=stream, now=lambda: fixed_date)
+
+    with pytest.raises(RuntimeError):
+        with make_context_manager(messages):
+            raise RuntimeError('boom')
+
+    output = stream.observed_output.decode('utf-8')
+    assert opening_message in output
+    assert closing_message in output
+    assert output.index(opening_message) < output.index(closing_message)
