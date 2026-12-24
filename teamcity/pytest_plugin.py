@@ -57,6 +57,13 @@ def pytest_addoption(parser):
     parser.addini("swapdiff", help="Swap actual/expected in diff", type="bool")
 
 
+def get_rootdir(config):
+    if hasattr(config, 'rootpath'):  # pytest>=6
+        return str(config.rootpath)
+    else:
+        return str(config.rootdir)
+
+
 def pytest_configure(config):
     if config.option.no_teamcity >= 1:
         enabled = False
@@ -78,7 +85,8 @@ def pytest_configure(config):
             coverage_controller,
             skip_passed_output,
             bool(config.getini('swapdiff') or config.option.swapdiff),
-            _report_logs_as_test_log
+            get_rootdir(config),
+            _report_logs_as_test_log,
         )
         config.pluginmanager.register(config._teamcityReporting)
 
@@ -99,7 +107,7 @@ def _get_coverage_controller(config):
 
 
 class EchoTeamCityMessages(object):
-    def __init__(self, output_capture_enabled, context_manager, coverage_controller, skip_passed_output, swap_diff,
+    def __init__(self, output_capture_enabled, context_manager, coverage_controller, skip_passed_output, swap_diff, rootdir,
                  report_logs_as_test_log):
         self.coverage_controller = coverage_controller
         self.output_capture_enabled = output_capture_enabled
@@ -109,7 +117,7 @@ class EchoTeamCityMessages(object):
         output_handler = TeamCityMessagesPrinter(context_manager=context_manager)
         self.teamcity = TeamcityServiceMessages(output_handler=output_handler)
         self.test_start_reported_mark = set()
-        self.rootdir = None
+        self.rootdir = rootdir
         self.current_test_item = None
 
         self.max_reported_output_size = 1 * 1024 * 1024
@@ -180,10 +188,16 @@ class EchoTeamCityMessages(object):
 
     def format_location(self, location):
         if type(location) is tuple and len(location) == 3:
-            return "%s:%s (%s)" % (str(location[0]), str(location[1]), str(location[2]))
+            # Pytest internal location uses 0-based line numbers; display 1-based for humans
+            lineno = location[1]
+            if lineno is not None:
+                lineno = lineno + 1
+            return "%s:%s (%s)" % (str(location[0]), str(lineno), str(location[2]))
         return str(location)
 
     def pytest_sessionfinish(self, session, exitstatus):
+        if sys.version_info[0] == 2:
+            return
         if exitstatus > pytest.ExitCode.TESTS_FAILED and self.current_test_item:
             test_id = self.format_test_id(self.current_test_item.nodeid, self.current_test_item.location)
             self.teamcity.testStopped(
@@ -194,10 +208,6 @@ class EchoTeamCityMessages(object):
             self.report_test_finished(test_id)
 
     def pytest_collection_finish(self, session):
-        if hasattr(session.config, 'rootpath'):  # pytest>=6
-            self.rootdir = str(session.config.rootpath)
-        else:
-            self.rootdir = str(session.config.rootdir)
         self.teamcity.testCount(len(session.items))
 
     @pytest.hookimpl(tryfirst=True)
@@ -294,7 +304,8 @@ class EchoTeamCityMessages(object):
                     left, right = right, left
                 diff_error = diff_tools.EqualsAssertionError(expected=right, actual=left)
             else:
-                if m := re.search("AssertionError: Expected <(.*)> to .*? <(.*)>, but .*", err_message):
+                m = re.search("AssertionError: Expected <(.*)> to .*? <(.*)>, but .*", err_message)
+                if m:
                     left, right = m.group(1), m.group(2)
                     if self.swap_diff:
                         left, right = right, left
@@ -307,16 +318,14 @@ class EchoTeamCityMessages(object):
             diff_error = get_exception()
 
         if diff_error:
-            # Cut everything after postfix: it is internal view of DiffError
+            # Keep full pytest traceback; do not truncate by underscore separators to avoid losing frames.
             strace = str(report.longrepr)
-            data_postfix = "_ _ _ _ _"
-            # Error message in pytest must be in "file.py:22 AssertionError" format
-            # This message goes to strace
-            # With custom error we must add real exception class explicitly
-            if data_postfix in strace:
-                strace = strace[0:strace.index(data_postfix)].strip()
-                if strace.endswith(":") and diff_error.real_exception:
+            # If the message ends with ":", append the real exception class for clarity.
+            try:
+                if strace.endswith(":") and getattr(diff_error, "real_exception", None):
                     strace += " " + type(diff_error.real_exception).__name__
+            except Exception:
+                pass
             self.teamcity.testFailed(test_id, diff_error.msg or message, strace,
                                      flowId=test_id,
                                      comparison_failure=diff_error
