@@ -120,7 +120,34 @@ class TeamcityTestResult(TextTestResult):
                                  details="Test should not succeed since it's marked with @unittest.expectedFailure",
                                  flowId=test_id)
 
-    def addError(self, test, err, *k):
+    def addError(self, test, err=None, *k, **kwargs):
+        # A third positional argument was ignored for ordinary unittest errors.
+        if err is None and k:
+            if "details" in kwargs:
+                raise TypeError("Multiple values for details")
+            details = k[0]
+        else:
+            details = kwargs.pop("details", None)
+        if kwargs:
+            raise TypeError("Unexpected addError argument: %s" % next(iter(kwargs)))
+        if (err is None) == (details is None):
+            raise TypeError("addError requires exactly one of err or details")
+        if err is None:
+            # testtools supplies Content objects. Keep the original text for
+            # TeamCity and give unittest an exc_info tuple for its bookkeeping.
+            parts = []
+            for name, content in sorted(details.items()):
+                try:
+                    text = content.as_text()
+                except ValueError:
+                    # Binary attachments cannot be rendered as text.
+                    text = u"<binary content>"
+                parts.append(u"%s: %s" % (name, text))
+            report_error = u"\n".join(parts) or u"No error details supplied"
+            err = (Exception, Exception(report_error), None)
+        else:
+            report_error = err
+
         super(TeamcityTestResult, self).addError(test, err)
 
         test_class = get_class_fullname(test)
@@ -129,7 +156,7 @@ class TeamcityTestResult(TextTestResult):
             test_id = self.get_test_id_with_description(test)
 
             self.messages.testStarted(test_id, flowId=test_id)
-            self.report_fail(test, 'Failure', err)
+            self.report_fail(test, 'Failure', report_error)
             self.messages.testFinished(test_id, flowId=test_id)
         elif get_class_fullname(err[0]) == "unittest2.case.SkipTest":
             message = ""
@@ -139,7 +166,7 @@ class TeamcityTestResult(TextTestResult):
                 message = getattr(err[1], "args", [""])[0]
             self.addSkip(test, message)
         else:
-            self.report_fail(test, 'Error', err)
+            self.report_fail(test, 'Error', report_error)
 
     def addFailure(self, test, err, *k):
         super(TeamcityTestResult, self).addFailure(test, err)
