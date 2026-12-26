@@ -38,6 +38,7 @@ class TeamcityFormatter(Formatter):
         self.__feature = None
         self.__scenario = None
         self.__steps = deque()
+        self.__skip_reason = ""
         self.__scenario_opened = False
         self.__feature_opened = False
 
@@ -50,6 +51,8 @@ class TeamcityFormatter(Formatter):
 
     def scenario(self, scenario):
         assert isinstance(scenario, Scenario)
+        if self.__scenario_opened:
+            self.__skip_rest_of_scenario()
         self.__scenario = scenario
         self.__scenario_opened = False
         self.__steps.clear()
@@ -69,6 +72,7 @@ class TeamcityFormatter(Formatter):
 
         assert self.__steps, "No steps left"
 
+        self.__skip_reason = ""
         step = self.__steps.popleft()
         self._report_test_started(step, _step_name(step))
         self.__test_start_time = datetime.datetime.now()
@@ -114,18 +118,18 @@ class TeamcityFormatter(Formatter):
 
         if not self.__steps:
             self.__close_scenario()
-        elif step.status in [Status.failed, Status.undefined]:
-            # Broken background/undefined step stops whole scenario
+        # Behave may still match another step. Only flush leftovers at a scenario boundary.
+        elif step.status in fail_statuses:
+            self.__skip_reason = "Prev. step failed"
+        elif step.status == Status.undefined:
+            self.__skip_reason = "Undefined step"
 
-            reason = "Undefined step" if step.status == Status.undefined else "Prev. step failed"
-            self.__skip_rest_of_scenario(reason)
-
-    def __skip_rest_of_scenario(self, reason):
+    def __skip_rest_of_scenario(self):
         while self.__steps:
             step = self.__steps.popleft()
             self._report_test_started(step, _step_name(step))
             self._messages.testIgnored(_step_name(step),
-                                       message="{0}. Rest part of scenario is skipped".format(reason))
+                                       message="{0}. Rest part of scenario is skipped".format(self.__skip_reason))
             self._messages.testFinished(_step_name(step))
         self.__close_scenario()
 
@@ -133,9 +137,11 @@ class TeamcityFormatter(Formatter):
         if self.__scenario:
             self._messages.testSuiteFinished(_suite_name(self.__scenario))
             self.__scenario = None
+            self.__scenario_opened = False
+            self.__skip_reason = ""
 
     def eof(self):
-        self.__skip_rest_of_scenario("")
+        self.__skip_rest_of_scenario()
         self._messages.testSuiteFinished(_suite_name(self.__feature))
         self.__feature = None
         self.__feature_opened = False
