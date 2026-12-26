@@ -1,5 +1,6 @@
 # coding=utf-8
 import os
+import re
 import subprocess
 import sys
 
@@ -7,7 +8,7 @@ import pytest
 
 import virtual_environments
 from diff_test_tools import expected_messages, SCRIPT
-from service_messages import ServiceMessage, assert_service_messages, match
+from service_messages import ServiceMessage, assert_service_messages, match, parse_service_messages
 from test_util import run_command
 
 
@@ -85,6 +86,51 @@ def test_fail(venv):
 
     failed_ms = match(ms, ServiceMessage('testFailed', {'name': test_name}))
     assert failed_ms.params['details'].index('fail("Grr")') > 0
+
+
+@pytest.mark.skipif("sys.version_info < (3, 5)", reason="unittest --locals requires Python 3.5+")
+@pytest.mark.parametrize('show_locals', [False, True])
+@pytest.mark.parametrize('as_module', [False, True])
+def test_traceback_locals(venv, show_locals, as_module):
+    flag = ' --locals' if show_locals else ''
+    if as_module:
+        command = os.path.join(venv.bin, 'python') + ' -m teamcity.unittestpy discover'
+        output = run_command(command + ' -s tests/guinea-pigs/unittest -p traceback_locals.py' + flag)
+        module = 'traceback_locals'
+    else:
+        output = run_directly(venv, 'traceback_locals.py' + flag)
+        module = '__main__'
+
+    messages = parse_service_messages(output)
+    for test, kind, local in [('TestLocals.test_error', 'Error', 'error_local = 12'),
+                              ('TestLocals.test_failure', 'Failure', 'failure_local = 34'),
+                              ('TestSetup.setUpClass', 'Failure', 'setup_local = 90')]:
+        name = module + '.' + test
+        failed = match(messages, ServiceMessage('testFailed', {'name': name, 'message': kind}))
+        assert (local in failed.params['details']) == show_locals
+
+    assert 'private passing value' not in output
+    name = module + '.TestLocals.test_expected_failure'
+    ignored = match(messages, ServiceMessage('testIgnored', {'name': name, 'flowId': name}))
+    reason = ignored.params['message']
+    assert reason.startswith('Expected failure: ')
+    assert 'AssertionError: known failure' in reason
+    assert ('expected_local = 23' in reason) == show_locals
+
+    name = module + '.TestLocals.test_subtests'
+    stderr = [m for m in messages if m.name == 'testStdErr']
+    assert len(stderr) > 2 if show_locals else len(stderr) == 2
+    for chunk in stderr:
+        # The test parser retains TeamCity escape sequences. Count the decoded characters.
+        assert len(re.sub(r'[|].', '_', chunk.params['out'])) <= 50000
+        assert chunk.params['name'] == chunk.params['flowId'] == name
+    failure = stderr[0].params['out']
+    error = ''.join(m.params['out'] for m in stderr[1:])
+    assert ('x' * (1024 * 1024 + 1) in error) == show_locals
+    assert 'RuntimeError: subtest error' in error
+    for out, kind, local in [(failure, 'failure', 'sub_local = 56'), (error, 'error', 'sub_local = 78')]:
+        assert out.startswith('SubTest ' + kind + ':')
+        assert (local in out) == show_locals
 
 
 def test_setup_error(venv):
