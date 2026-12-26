@@ -6,7 +6,7 @@ import re
 
 from teamcity.messages import TeamcityServiceMessages
 from teamcity.common import is_string, get_class_fullname, convert_error_to_string, \
-    dump_test_stdout, dump_test_stderr, get_exception_message, to_unicode, FlushingStringIO
+    dump_test_stdout, dump_test_stderr, split_output, get_exception_message, to_unicode, FlushingStringIO
 
 from .diff_tools import EqualsAssertionError, patch_unittest_diff
 
@@ -59,7 +59,7 @@ class TeamcityTestResult(TextTestResult):
         if hasattr(_super, "addExpectedFailure"):
             _super.addExpectedFailure(test, err)
 
-        err = convert_error_to_string(err)
+        err = self.expectedFailures[-1][1] if getattr(self, 'tb_locals', False) else convert_error_to_string(err)
         test_id = self.get_test_id_with_description(test)
 
         self.messages.testIgnored(test_id, message="Expected failure: " + err, flowId=test_id)
@@ -122,6 +122,8 @@ class TeamcityTestResult(TextTestResult):
 
     def addError(self, test, err, *k):
         super(TeamcityTestResult, self).addError(test, err)
+        # unittest already formatted the traceback with locals when requested.
+        details = self.errors[-1][1] if getattr(self, 'tb_locals', False) else err
 
         test_class = get_class_fullname(test)
         if test_class in _ERROR_HOLDERS_FQN:
@@ -129,7 +131,7 @@ class TeamcityTestResult(TextTestResult):
             test_id = self.get_test_id_with_description(test)
 
             self.messages.testStarted(test_id, flowId=test_id)
-            self.report_fail(test, 'Failure', err)
+            self.report_fail(test, 'Failure', details)
             self.messages.testFinished(test_id, flowId=test_id)
         elif get_class_fullname(err[0]) == "unittest2.case.SkipTest":
             message = ""
@@ -139,12 +141,13 @@ class TeamcityTestResult(TextTestResult):
                 message = getattr(err[1], "args", [""])[0]
             self.addSkip(test, message)
         else:
-            self.report_fail(test, 'Error', err)
+            self.report_fail(test, 'Error', details)
 
     def addFailure(self, test, err, *k):
         super(TeamcityTestResult, self).addFailure(test, err)
 
-        self.report_fail(test, 'Failure', err)
+        details = self.failures[-1][1] if getattr(self, 'tb_locals', False) else err
+        self.report_fail(test, 'Failure', details)
 
     def addSubTest(self, test, subtest, err):
         _super = super(TeamcityTestResult, self)
@@ -168,14 +171,17 @@ class TeamcityTestResult(TextTestResult):
         if err is not None:
             self.add_subtest_failure(test_id_with_desc, block_id)
 
-            if issubclass(err[0], test.failureException):
-                self.messages.subTestBlockOpened(block_id, subTestResult="Failure", flowId=test_id_with_desc)
-                self.messages.testStdErr(test_id_with_desc, out="SubTest failure: %s\n" % convert_error_to_string(err), flowId=test_id_with_desc)
-                self.messages.blockClosed(block_id, flowId=test_id_with_desc)
+            failure = issubclass(err[0], test.failureException)
+            kind = "Failure" if failure else "Error"
+            if getattr(self, 'tb_locals', False):
+                details = (self.failures if failure else self.errors)[-1][1]
             else:
-                self.messages.subTestBlockOpened(block_id, subTestResult="Error", flowId=test_id_with_desc)
-                self.messages.testStdErr(test_id_with_desc, out="SubTest error: %s\n" % convert_error_to_string(err), flowId=test_id_with_desc)
-                self.messages.blockClosed(block_id, flowId=test_id_with_desc)
+                details = convert_error_to_string(err)
+            self.messages.subTestBlockOpened(block_id, subTestResult=kind, flowId=test_id_with_desc)
+            # Keep the exception at the end even when locals exceed the captured-output limit.
+            for chunk in split_output("SubTest %s: %s\n" % (kind.lower(), details)):
+                self.messages.testStdErr(test_id_with_desc, chunk, flowId=test_id_with_desc)
+            self.messages.blockClosed(block_id, flowId=test_id_with_desc)
         else:
             self.messages.subTestBlockOpened(block_id, subTestResult="Success", flowId=test_id_with_desc)
             self.messages.blockClosed(block_id, flowId=test_id_with_desc)
@@ -316,4 +322,4 @@ class TeamcityTestRunner(TextTestRunner):
 if __name__ == '__main__':
     from unittest import main
 
-    main(module=None, testRunner=TeamcityTestRunner())
+    main(module=None, testRunner=TeamcityTestRunner)
