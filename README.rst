@@ -71,6 +71,27 @@ If you are used to running unittest from the command line, instead of
 using ``python -m unittest``, you could use
 ``python -m teamcity.unittestpy``.
 
+By default, each test uses its test ID as its TeamCity ``flowId``. To nest
+sequential tests under a custom suite, return ``None`` from ``get_flow_id``
+so the tests and suite all omit ``flowId``::
+
+    from teamcity.unittestpy import TeamcityTestResult, TeamcityTestRunner
+
+    class SuiteResult(TeamcityTestResult):
+        def get_flow_id(self, test_id):
+            return None
+
+        def startTestRun(self):
+            self.messages.testSuiteStarted('Custom suite')
+
+        def stopTestRun(self):
+            self.messages.testSuiteFinished('Custom suite')
+
+    runner = TeamcityTestRunner(resultclass=SuiteResult)
+
+For a named flow, return the shared ID from ``get_flow_id`` and pass the
+same ID as ``flowId`` to both suite messages.
+
 nose
 ~~~~
 

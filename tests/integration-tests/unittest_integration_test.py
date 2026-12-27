@@ -43,6 +43,25 @@ def test_nested_suits(venv):
         ])
 
 
+@pytest.mark.parametrize('flow_id', [None, 'suite-flow'])
+def test_custom_suite_flow(venv, flow_id):
+    output = run_directly(venv, 'custom_suite.py', flow_id)
+    passing = '__main__.Example.test_pass'
+    failing = '__main__.Example.test_failure'
+    messages = assert_service_messages(output, [
+        ServiceMessage('testCount', {'count': '2'}),
+        ServiceMessage('testSuiteStarted', {'name': 'Custom suite'}),
+        ServiceMessage('testStarted', {'name': passing}),
+        ServiceMessage('testFinished', {'name': passing}),
+        ServiceMessage('testStarted', {'name': failing}),
+        ServiceMessage('testFailed', {'name': failing, 'message': 'Failure'}),
+        ServiceMessage('testFinished', {'name': failing}),
+        ServiceMessage('testSuiteFinished', {'name': 'Custom suite'}),
+    ])
+    for message in messages[1:]:
+        assert message.params.get('flowId') == flow_id, message
+
+
 def test_docstring(venv):
     output = run_directly(venv, 'docstring.py')
     test_name = '__main__.TestXXX.runTest (A test_)'
@@ -608,6 +627,8 @@ def test_keyboard_interrupt(venv):
         ])
 
 
-def run_directly(venv, file):
+def run_directly(venv, file, flow_id=None):
     command = os.path.join(venv.bin, 'python') + " " + os.path.join('tests', 'guinea-pigs', 'unittest', file)
+    if flow_id is not None:
+        command += " " + flow_id
     return run_command(command)
