@@ -51,6 +51,10 @@ class TeamcityTestResult(TextTestResult):
 
         return test_id
 
+    def get_flow_id(self, test_id):
+        """Return the test flow ID, or None to omit the flowId attribute."""
+        return test_id
+
     def addSuccess(self, test):
         super(TeamcityTestResult, self).addSuccess(test)
 
@@ -62,7 +66,7 @@ class TeamcityTestResult(TextTestResult):
         err = convert_error_to_string(err)
         test_id = self.get_test_id_with_description(test)
 
-        self.messages.testIgnored(test_id, message="Expected failure: " + err, flowId=test_id)
+        self.messages.testIgnored(test_id, message="Expected failure: " + err, flowId=self.get_flow_id(test_id))
 
     def get_subtest_block_id(self, test, subtest):
         test_id = self.get_test_id_with_description(test)
@@ -96,19 +100,21 @@ class TeamcityTestResult(TextTestResult):
 
             block_id = self.get_subtest_block_id(parent_test, subtest)
 
-            self.messages.subTestBlockOpened(block_id, subTestResult="Skip", flowId=parent_test_id)
-            self.messages.testStdOut(parent_test_id, out="SubTest skipped" + reason_str + "\n", flowId=parent_test_id)
-            self.messages.blockClosed(block_id, flowId=parent_test_id)
+            flow_id = self.get_flow_id(parent_test_id)
+            self.messages.subTestBlockOpened(block_id, subTestResult="Skip", flowId=flow_id)
+            self.messages.testStdOut(parent_test_id, out="SubTest skipped" + reason_str + "\n", flowId=flow_id)
+            self.messages.blockClosed(block_id, flowId=flow_id)
         else:
             test_id = self.get_test_id_with_description(test)
 
+            flow_id = self.get_flow_id(test_id)
             if test_id not in self.test_started_datetime_map:
                 # Test ignored without startTest. Handle start and finish events ourselves
-                self.messages.testStarted(test_id, flowId=test_id)
-                self.messages.testIgnored(test_id, message="Skipped" + reason_str, flowId=test_id)
-                self.messages.testFinished(test_id, flowId=test_id)
+                self.messages.testStarted(test_id, flowId=flow_id)
+                self.messages.testIgnored(test_id, message="Skipped" + reason_str, flowId=flow_id)
+                self.messages.testFinished(test_id, flowId=flow_id)
             else:
-                self.messages.testIgnored(test_id, message="Skipped" + reason_str, flowId=test_id)
+                self.messages.testIgnored(test_id, message="Skipped" + reason_str, flowId=flow_id)
 
     def addUnexpectedSuccess(self, test):
         _super = super(TeamcityTestResult, self)
@@ -118,7 +124,7 @@ class TeamcityTestResult(TextTestResult):
         test_id = self.get_test_id_with_description(test)
         self.messages.testFailed(test_id, message='Failure',
                                  details="Test should not succeed since it's marked with @unittest.expectedFailure",
-                                 flowId=test_id)
+                                 flowId=self.get_flow_id(test_id))
 
     def addError(self, test, err, *k):
         super(TeamcityTestResult, self).addError(test, err)
@@ -128,9 +134,10 @@ class TeamcityTestResult(TextTestResult):
             # This is a standalone error
             test_id = self.get_test_id_with_description(test)
 
-            self.messages.testStarted(test_id, flowId=test_id)
+            flow_id = self.get_flow_id(test_id)
+            self.messages.testStarted(test_id, flowId=flow_id)
             self.report_fail(test, 'Failure', err)
-            self.messages.testFinished(test_id, flowId=test_id)
+            self.messages.testFinished(test_id, flowId=flow_id)
         elif get_class_fullname(err[0]) == "unittest2.case.SkipTest":
             message = ""
             if hasattr(err[1], "message"):
@@ -164,21 +171,22 @@ class TeamcityTestResult(TextTestResult):
             block_id = subtest_id
         if len(block_id) == 0:
             block_id = subtest_id
+        flow_id = self.get_flow_id(test_id_with_desc)
 
         if err is not None:
             self.add_subtest_failure(test_id_with_desc, block_id)
 
             if issubclass(err[0], test.failureException):
-                self.messages.subTestBlockOpened(block_id, subTestResult="Failure", flowId=test_id_with_desc)
-                self.messages.testStdErr(test_id_with_desc, out="SubTest failure: %s\n" % convert_error_to_string(err), flowId=test_id_with_desc)
-                self.messages.blockClosed(block_id, flowId=test_id_with_desc)
+                self.messages.subTestBlockOpened(block_id, subTestResult="Failure", flowId=flow_id)
+                self.messages.testStdErr(test_id_with_desc, out="SubTest failure: %s\n" % convert_error_to_string(err), flowId=flow_id)
+                self.messages.blockClosed(block_id, flowId=flow_id)
             else:
-                self.messages.subTestBlockOpened(block_id, subTestResult="Error", flowId=test_id_with_desc)
-                self.messages.testStdErr(test_id_with_desc, out="SubTest error: %s\n" % convert_error_to_string(err), flowId=test_id_with_desc)
-                self.messages.blockClosed(block_id, flowId=test_id_with_desc)
+                self.messages.subTestBlockOpened(block_id, subTestResult="Error", flowId=flow_id)
+                self.messages.testStdErr(test_id_with_desc, out="SubTest error: %s\n" % convert_error_to_string(err), flowId=flow_id)
+                self.messages.blockClosed(block_id, flowId=flow_id)
         else:
-            self.messages.subTestBlockOpened(block_id, subTestResult="Success", flowId=test_id_with_desc)
-            self.messages.blockClosed(block_id, flowId=test_id_with_desc)
+            self.messages.subTestBlockOpened(block_id, subTestResult="Success", flowId=flow_id)
+            self.messages.blockClosed(block_id, flowId=flow_id)
 
     def add_subtest_failure(self, test_id, subtest_block_id):
         fail_array = self.subtest_failures.get(test_id, [])
@@ -218,10 +226,10 @@ class TeamcityTestResult(TextTestResult):
             self.messages.testFailed(test_id,
                                      message=diff_failed.msg,
                                      details=details,
-                                     flowId=test_id,
+                                     flowId=self.get_flow_id(test_id),
                                      comparison_failure=diff_failed)
         else:
-            self.messages.testFailed(test_id, message=fail_type, details=details, flowId=test_id)
+            self.messages.testFailed(test_id, message=fail_type, details=details, flowId=self.get_flow_id(test_id))
         self.failed_tests.add(test_id)
 
     def startTest(self, test):
@@ -231,17 +239,17 @@ class TeamcityTestResult(TextTestResult):
         super(TeamcityTestResult, self).startTest(test)
 
         self.test_started_datetime_map[test_id] = datetime.datetime.now()
-        self.messages.testStarted(test_id, captureStandardOutput='true', flowId=test_id)
+        self.messages.testStarted(test_id, captureStandardOutput='true', flowId=self.get_flow_id(test_id))
 
     def _dump_test_stderr(self, data):
         if self.current_test_id is not None:
-            dump_test_stderr(self.messages, self.current_test_id, self.current_test_id, data)
+            dump_test_stderr(self.messages, self.current_test_id, self.get_flow_id(self.current_test_id), data)
         else:
             _real_stderr.write(data)
 
     def _dump_test_stdout(self, data):
         if self.current_test_id is not None:
-            dump_test_stdout(self.messages, self.current_test_id, self.current_test_id, data)
+            dump_test_stdout(self.messages, self.current_test_id, self.get_flow_id(self.current_test_id), data)
         else:
             _real_stdout.write(data)
 
@@ -254,6 +262,7 @@ class TeamcityTestResult(TextTestResult):
 
     def stopTest(self, test):
         test_id = self.get_test_id_with_description(test)
+        flow_id = self.get_flow_id(test_id)
 
         if getattr(self, 'buffer', None):
             # Do not allow super() method to print output by itself
@@ -261,11 +270,11 @@ class TeamcityTestResult(TextTestResult):
 
             output = sys.stdout.getvalue()
             if output:
-                dump_test_stdout(self.messages, test_id, test_id, output)
+                dump_test_stdout(self.messages, test_id, flow_id, output)
 
             error = sys.stderr.getvalue()
             if error:
-                dump_test_stderr(self.messages, test_id, test_id, error)
+                dump_test_stderr(self.messages, test_id, flow_id, error)
 
         super(TeamcityTestResult, self).stopTest(test)
 
@@ -278,13 +287,13 @@ class TeamcityTestResult(TextTestResult):
 
         if sys.exc_info()[0] is not None:
             # test was interrupted (e.g., SIGINT)
-            self.messages.testStopped(test_id, flowId=test_id)
+            self.messages.testStopped(test_id, flowId=flow_id)
 
         try:
             time_diff = datetime.datetime.now() - self.test_started_datetime_map[test_id]
         except KeyError:
             time_diff = None
-        self.messages.testFinished(test_id, testDuration=time_diff, flowId=test_id)
+        self.messages.testFinished(test_id, testDuration=time_diff, flowId=flow_id)
 
     def printErrors(self):
         pass
