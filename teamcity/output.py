@@ -1,5 +1,6 @@
 # coding=utf-8
 import errno
+import io
 import sys
 from functools import wraps
 import time
@@ -30,8 +31,48 @@ class TeamCityMessagesPrinter(object):
 
     def _output(self, message):
         # Python may buffer it for a long time, flushing helps to see real-time result
-        retry_on_EAGAIN(self.output.write)(message)
+        self._write_all(message)
         retry_on_EAGAIN(self.output.flush)()
+
+    def _write_all(self, message):
+        start_time = _time()
+        offset = 0
+        while offset < len(message):
+            chunk = self._remaining(message, offset) if offset else message
+            try:
+                written = self.output.write(chunk)
+                if written is None:
+                    # Legacy writers return None on success, raw streams when blocked.
+                    if not isinstance(self.output, io.RawIOBase):
+                        return
+                    written = 0
+                if written == 0:
+                    raise IOError(errno.EAGAIN, 'write made no progress')
+                offset += written
+            except IOError as e:
+                # Buffered streams may accept part of the message before blocking.
+                if e.errno != errno.EAGAIN:
+                    raise
+                offset += getattr(e, 'characters_written', 0)
+                if offset >= len(message):
+                    return
+                if not _wait_for_retry(start_time):
+                    raise
+
+    def _remaining(self, message, offset):
+        # Binary streams accept zero-copy views. Custom writers may need strings.
+        if isinstance(message, bytes) and isinstance(self.output, (io.RawIOBase, io.BufferedIOBase)):
+            if sys.version_info < (3,):
+                return buffer(message, offset)  # noqa: F821
+            return memoryview(message)[offset:]
+        return message[offset:]
+
+
+def _wait_for_retry(start_time):
+    if _time() - start_time > 60:
+        return False
+    time.sleep(.1)
+    return True
 
 
 def retry_on_EAGAIN(callable):
@@ -43,11 +84,7 @@ def retry_on_EAGAIN(callable):
             try:
                 return callable(*args, **kwargs)
             except IOError as e:
-                if e.errno != errno.EAGAIN:
+                if e.errno != errno.EAGAIN or not _wait_for_retry(start_time):
                     raise
-                # Give up after a minute.
-                if _time() - start_time > 60:
-                    raise
-                time.sleep(.1)
 
     return wrapped

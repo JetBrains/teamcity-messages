@@ -394,7 +394,8 @@ def test_unicode_to_sys_stdout_with_no_encoding():
         os.rmdir(tempdir)
 
 
-def test_handling_eagain_ioerror():
+def test_handling_eagain_ioerror(monkeypatch):
+    monkeypatch.setattr(time, 'sleep', lambda delay: None)
     stream = StreamStub(raise_ioerror=errno.EAGAIN)
     messages = TeamcityServiceMessages(output=stream, now=lambda: fixed_date)
     assert stream.raise_ioerror == errno.EAGAIN
@@ -407,6 +408,77 @@ def test_handling_eagain_ioerror():
         ' name=\'only a test\''
         ']\n'
     )
+
+
+@pytest.mark.parametrize('blocked', [True, False])
+def test_long_message_partial_writes(blocked, monkeypatch):
+    delays = []
+    monkeypatch.setattr(time, 'sleep', delays.append)
+
+    class PartialStream(StreamStub):
+        def write(self, msg):
+            if self.observed_output:
+                assert not msg.startswith(b('##teamcity['))
+            if len(msg) <= 8192:
+                return StreamStub.write(self, msg)
+            StreamStub.write(self, msg[:8192])
+            if blocked:
+                error = IOError(errno.EAGAIN, 'would block')
+                error.characters_written = 8192
+                raise error
+            return 8192
+
+    stream = PartialStream()
+    messages = TeamcityServiceMessages(output=stream, now=lambda: fixed_date)
+    payload = u'\u2603' * 7000
+    messages.testStdOut('test', payload)
+    expected = u"##teamcity[testStdOut timestamp='2000-11-02T10:23:01.556' name='test' out='%s']\n"
+    assert stream.observed_output == (expected % payload).encode('utf-8')
+    assert len(delays) == (2 if blocked else 0)
+
+
+@pytest.mark.parametrize('no_progress', [None, 0])
+def test_raw_write_retries_remaining_bytes(monkeypatch, no_progress):
+    delays = []
+    monkeypatch.setattr(time, 'sleep', delays.append)
+    received = io.BytesIO()
+
+    class RawStream(io.RawIOBase):
+        blocked = False
+
+        def write(self, msg):
+            if not received.tell():
+                return received.write(msg[:1])
+            assert isinstance(msg, buffer if _PY2 else memoryview)  # noqa: F821
+            if not self.blocked:
+                self.blocked = True
+                return no_progress
+            return received.write(msg)
+
+    message = b('##teamcity[test]\n')
+    TeamCityMessagesPrinter(RawStream()).send_message(message)
+    assert received.getvalue() == message
+    assert len(delays) == 1
+
+
+def test_zero_write_times_out(monkeypatch):
+    times = iter([0, 1, 61])
+    delays = []
+    monkeypatch.setattr('teamcity.output._time', lambda: next(times))
+    monkeypatch.setattr(time, 'sleep', delays.append)
+
+    class StalledStream(StreamStub):
+        def write(self, msg):
+            return 0
+
+        def flush(self):
+            pytest.fail('flushed an incomplete message')
+
+    printer = TeamCityMessagesPrinter(StalledStream())
+    with pytest.raises(IOError) as error:
+        printer.send_message(b('##teamcity[test]\n'))
+    assert error.value.errno == errno.EAGAIN
+    assert len(delays) == 1
 
 
 class CustomEncodingStream(object):
