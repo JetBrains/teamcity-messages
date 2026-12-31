@@ -27,11 +27,12 @@ def venv(request):
     return virtual_environments.prepare_virtualenv([request.param])
 
 
-def test_sample(venv):
+@pytest.mark.parametrize('jobs', [1, 2], ids=['jobs=1', 'jobs=2'])
+def test_sample(venv, jobs):
     if sys.implementation.name == 'pypy' and sys.version_info > (3, 8) and 'pylint==2.14.5' in venv.packages:
         pytest.skip("PyLint 2.14.5 integration with custom output format is not working with PyPy 3.9+")
     filename = 'tests/guinea-pigs/pylint/sample.py'
-    output = run(venv, filename)
+    output = run(venv, filename, jobs=jobs)
     negative_score_possible = ['==2.12.2']
     expected_score = '0'
     for negative_score_possible_version in negative_score_possible:
@@ -73,14 +74,18 @@ def test_sample(venv):
     )
 
 
-def run(venv, filename):
+def run(venv, filename, jobs=1):
     """Execute PyLint with the TeamCityReporter.
 
     :param VirtualEnvDescription venv: virtual environment to run the test in
     :param filename: filename to inspect
+    :param int jobs: number of parallel PyLint workers
     :rtype: str
     :return: captured STDOUT
     """
-    command = ' '.join([os.path.join(venv.bin, 'pylint'), '--output-format', 'teamcity.pylint_reporter.TeamCityReporter', filename])
+    command = [os.path.join(venv.bin, 'pylint'), '--output-format', 'teamcity.pylint_reporter.TeamCityReporter']
+    if jobs > 1:
+        command.extend(['--jobs', str(jobs)])
+    command.append(filename)
 
-    return run_command(command)
+    return run_command(' '.join(command))

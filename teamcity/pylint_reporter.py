@@ -59,6 +59,17 @@ class TeamCityReporter(reporters.BaseReporter):
         self.tc = messages.TeamcityServiceMessages()
         self.msg_types = set()
 
+    def __getstate__(self):
+        # Exclude only the TeamCity message printer (which holds sys.stdout.buffer,
+        # failing dill serialization on non-seekable streams); each process re-creates it.
+        state = self.__dict__.copy()
+        state.pop('tc', None)
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self.tc = messages.TeamcityServiceMessages()
+
     def report_message_type(self, msg):
         """Issues an `inspectionType` service message to define generic properties of a given PyLint message type.
         :param utils.Message msg: a PyLint message
